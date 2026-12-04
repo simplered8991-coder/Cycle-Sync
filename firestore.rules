@@ -1,0 +1,273 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVES ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string && dateKey.size() == 10 && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 12 && code.matches('^[A-Z0-9]+$');
+    }
+
+    // --- ENTITY VALIDATION HELPERS ---
+    function isValidUserProfile(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.role in ['OWNER', 'PARTNER'] &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             (!('linkedOwnerUid' in data) || (data.linkedOwnerUid is string && isValidId(data.linkedOwnerUid)));
+    }
+
+    function isValidInvite(data) {
+      return data.ownerUid is string && isValidId(data.ownerUid) &&
+             data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
+             data.active is bool &&
+             (!('claimedByUid' in data) || (data.claimedByUid is string && isValidId(data.claimedByUid)));
+    }
+
+    function isValidCycleProfile(data) {
+      return data.ownerUid is string && isValidId(data.ownerUid) &&
+             data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
+             data.averageCycleLength is int && data.averageCycleLength >= 20 && data.averageCycleLength <= 45 &&
+             data.averagePeriodLength is int && data.averagePeriodLength >= 2 && data.averagePeriodLength <= 10 &&
+             isValidDateKey(data.lastPeriodStart) &&
+             data.sharePredictions is bool &&
+             data.shareSymptoms is bool &&
+             data.shareMoods is bool &&
+             data.shareNotes is bool &&
+             (!('partnerUid' in data) || (data.partnerUid is string && isValidId(data.partnerUid))) &&
+             (!('partnerName' in data) || (data.partnerName is string && data.partnerName.size() >= 1 && data.partnerName.size() <= 80)) &&
+             (!('activeInviteCode' in data) || isValidInviteCode(data.activeInviteCode));
+    }
+
+    function isValidFlow(flow) {
+      return flow in ['NONE', 'SPOTTING', 'LIGHT', 'MEDIUM', 'HEAVY'];
+    }
+
+    function isValidSharedFlow(flow) {
+      return flow in ['NONE', 'SPOTTING', 'LIGHT', 'MEDIUM', 'HEAVY', 'HIDDEN'];
+    }
+
+    function isValidMood(mood) {
+      return mood in ['NONE', 'CALM', 'HAPPY', 'SENSITIVE', 'ANXIOUS', 'IRRITABLE', 'LOW', 'ENERGETIC'];
+    }
+
+    function isValidSharedMood(mood) {
+      return mood in ['NONE', 'CALM', 'HAPPY', 'SENSITIVE', 'ANXIOUS', 'IRRITABLE', 'LOW', 'ENERGETIC', 'HIDDEN'];
+    }
+
+    function isValidDailyLog(data) {
+      return data.ownerUid is string && isValidId(data.ownerUid) &&
+             isValidDateKey(data.dateKey) &&
+             isValidFlow(data.periodFlow) &&
+             data.symptoms is list && data.symptoms.size() <= 15 &&
+             (data.symptoms.size() == 0 || (data.symptoms[0] is string && data.symptoms[0].size() <= 40)) &&
+             isValidMood(data.mood) &&
+             data.energyLevel is int && data.energyLevel >= 1 && data.energyLevel <= 5 &&
+             data.painLevel is int && data.painLevel >= 0 && data.painLevel <= 5 &&
+             (!('privateNote' in data) || (data.privateNote is string && data.privateNote.size() <= 500)) &&
+             (!('partnerNote' in data) || (data.partnerNote is string && data.partnerNote.size() <= 300));
+    }
+
+    function isValidSharedLog(data) {
+      return data.ownerUid is string && isValidId(data.ownerUid) &&
+             isValidDateKey(data.dateKey) &&
+             data.allowedUids is list && data.allowedUids.size() >= 1 && data.allowedUids.size() <= 2 &&
+             data.allowedUids[0] is string && isValidId(data.allowedUids[0]) &&
+             isValidSharedFlow(data.periodFlow) &&
+             data.symptoms is list && data.symptoms.size() <= 15 &&
+             (data.symptoms.size() == 0 || (data.symptoms[0] is string && data.symptoms[0].size() <= 40)) &&
+             isValidSharedMood(data.mood) &&
+             data.energyLevel is int && data.energyLevel >= 0 && data.energyLevel <= 5 &&
+             data.painLevel is int && data.painLevel >= 0 && data.painLevel <= 5 &&
+             (!('partnerNote' in data) || (data.partnerNote is string && data.partnerNote.size() <= 300));
+    }
+
+    // --- 1. USERS (Strictly owner-isolated PII) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'role', 'linkedOwnerUid', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'linkedOwnerUid', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // --- 2. PARTNER INVITES (Exact-code lookup only; no listing by non-owners) ---
+    match /invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidInviteCode(inviteCode);
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidInviteCode(inviteCode) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().active == true &&
+                       !('claimedByUid' in incoming()) &&
+                       incoming().keys().hasAll(['ownerUid', 'ownerName', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'ownerName', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidInvite(incoming()) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isSignedIn() &&
+                       isValidInviteCode(inviteCode) &&
+                       isValidInvite(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time && (
+                         // Action: Owner rotates/deactivates invite
+                         (request.auth.uid == existing().ownerUid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['active', 'ownerName', 'updatedAt'])) ||
+                         // Action: Partner claims active invite
+                         (existing().active == true &&
+                          !('claimedByUid' in existing()) &&
+                          incoming().active == false &&
+                          incoming().claimedByUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['active', 'claimedByUid', 'updatedAt']))
+                       );
+      allow delete: if isSignedIn() && isValidInviteCode(inviteCode) && existing().ownerUid == request.auth.uid;
+    }
+
+    // --- 3. CYCLES & SUBCOLLECTIONS ---
+    match /cycles/{ownerUid} {
+      allow get: if isSignedIn() &&
+                    isValidId(ownerUid) &&
+                    (request.auth.uid == ownerUid || (('partnerUid' in existing()) && existing().partnerUid == request.auth.uid));
+      allow list: if isSignedIn() &&
+                     (resource.data.ownerUid == request.auth.uid || resource.data.partnerUid == request.auth.uid);
+      allow create: if isSignedIn() &&
+                       isValidId(ownerUid) &&
+                       request.auth.uid == ownerUid &&
+                       incoming().ownerUid == request.auth.uid &&
+                       !('partnerUid' in incoming()) &&
+                       !('partnerName' in incoming()) &&
+                       incoming().keys().hasAll(['ownerUid', 'ownerName', 'averageCycleLength', 'averagePeriodLength', 'lastPeriodStart', 'sharePredictions', 'shareSymptoms', 'shareMoods', 'shareNotes', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'ownerName', 'averageCycleLength', 'averagePeriodLength', 'lastPeriodStart', 'partnerUid', 'partnerName', 'activeInviteCode', 'sharePredictions', 'shareSymptoms', 'shareMoods', 'shareNotes', 'createdAt', 'updatedAt']) &&
+                       isValidCycleProfile(incoming()) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isSignedIn() &&
+                       isValidId(ownerUid) &&
+                       isValidCycleProfile(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time && (
+                         // Action: Owner updates cycle settings, privacy toggles, invite code, or revokes partner
+                         (request.auth.uid == ownerUid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'ownerName', 'averageCycleLength', 'averagePeriodLength', 'lastPeriodStart',
+                            'partnerUid', 'partnerName', 'activeInviteCode',
+                            'sharePredictions', 'shareSymptoms', 'shareMoods', 'shareNotes', 'updatedAt'
+                          ])) ||
+                         // Action: Partner claims link via atomic batch claiming active invite
+                         ((!('partnerUid' in existing())) &&
+                          ('activeInviteCode' in existing()) &&
+                          existing().activeInviteCode is string &&
+                          incoming().partnerUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['partnerUid', 'partnerName', 'updatedAt']) &&
+                          getAfter(/databases/$(database)/documents/invites/$(existing().activeInviteCode)).data.ownerUid == ownerUid &&
+                          getAfter(/databases/$(database)/documents/invites/$(existing().activeInviteCode)).data.claimedByUid == request.auth.uid)
+                       );
+      allow delete: if isSignedIn() && isValidId(ownerUid) && request.auth.uid == ownerUid;
+
+      // Owner-only full daily logs (contains privateNote, strictly isolated to ownerUid)
+      match /logs/{dateKey} {
+        allow get: if isSignedIn() && isValidId(ownerUid) && isValidDateKey(dateKey) && request.auth.uid == ownerUid;
+        allow list: if isSignedIn() && request.auth.uid == ownerUid;
+        allow create: if isSignedIn() &&
+                         isValidId(ownerUid) &&
+                         isValidDateKey(dateKey) &&
+                         request.auth.uid == ownerUid &&
+                         incoming().ownerUid == request.auth.uid &&
+                         incoming().dateKey == dateKey &&
+                         incoming().keys().hasAll(['ownerUid', 'dateKey', 'periodFlow', 'symptoms', 'mood', 'energyLevel', 'painLevel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerUid', 'dateKey', 'periodFlow', 'symptoms', 'mood', 'energyLevel', 'painLevel', 'privateNote', 'partnerNote', 'createdAt', 'updatedAt']) &&
+                         isValidDailyLog(incoming()) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+        allow update: if isSignedIn() &&
+                         isValidId(ownerUid) &&
+                         isValidDateKey(dateKey) &&
+                         isValidDailyLog(incoming()) &&
+                         request.auth.uid == ownerUid &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().dateKey == existing().dateKey &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'periodFlow', 'symptoms', 'mood', 'energyLevel', 'painLevel', 'privateNote', 'partnerNote', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(ownerUid) && isValidDateKey(dateKey) && request.auth.uid == ownerUid;
+      }
+
+      // Privacy-filtered daily logs readable by owner or authorized partner
+      match /shared_logs/{dateKey} {
+        allow get: if isSignedIn() &&
+                      isValidId(ownerUid) &&
+                      isValidDateKey(dateKey) &&
+                      (request.auth.uid == ownerUid || request.auth.uid in existing().allowedUids);
+        allow list: if isSignedIn() &&
+                       (request.auth.uid == ownerUid || request.auth.uid in resource.data.allowedUids);
+        allow create: if isSignedIn() &&
+                         isValidId(ownerUid) &&
+                         isValidDateKey(dateKey) &&
+                         request.auth.uid == ownerUid &&
+                         incoming().ownerUid == request.auth.uid &&
+                         incoming().dateKey == dateKey &&
+                         incoming().keys().hasAll(['ownerUid', 'dateKey', 'allowedUids', 'periodFlow', 'symptoms', 'mood', 'energyLevel', 'painLevel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerUid', 'dateKey', 'allowedUids', 'periodFlow', 'symptoms', 'mood', 'energyLevel', 'painLevel', 'partnerNote', 'createdAt', 'updatedAt']) &&
+                         isValidSharedLog(incoming()) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+        allow update: if isSignedIn() &&
+                         isValidId(ownerUid) &&
+                         isValidDateKey(dateKey) &&
+                         isValidSharedLog(incoming()) &&
+                         request.auth.uid == ownerUid &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().dateKey == existing().dateKey &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'allowedUids', 'periodFlow', 'symptoms', 'mood', 'energyLevel', 'painLevel', 'partnerNote', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(ownerUid) && isValidDateKey(dateKey) && request.auth.uid == ownerUid;
+      }
+    }
+  }
+}

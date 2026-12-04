@@ -1,0 +1,127 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile storing role preference and linked partner cycle reference.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "email": { "type": "string", "description": "Optional user email address." },
+        "role": { "type": "string", "enum": ["OWNER", "PARTNER"], "description": "Active workspace role." },
+        "linkedOwnerUid": { "type": "string", "description": "Optional UID of the linked cycle owner when acting as partner." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["userId", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "PartnerInvite": {
+      "title": "PartnerInvite",
+      "description": "One-time partner invite code created by a cycle owner to securely link a spouse.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "UID of the cycle owner." },
+        "ownerName": { "type": "string", "description": "Display name of the cycle owner." },
+        "active": { "type": "boolean", "description": "Whether the invite code can still be claimed." },
+        "claimedByUid": { "type": "string", "description": "UID of the partner who claimed the invite." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["ownerUid", "ownerName", "active", "createdAt", "updatedAt"]
+    },
+    "CycleProfile": {
+      "title": "CycleProfile",
+      "description": "Cycle baseline configuration, partner link metadata, and granular privacy sharing settings.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "UID of the cycle owner." },
+        "ownerName": { "type": "string", "description": "Display name of the cycle owner." },
+        "averageCycleLength": { "type": "integer", "description": "Average cycle length in days (20-45)." },
+        "averagePeriodLength": { "type": "integer", "description": "Average period duration in days (2-10)." },
+        "lastPeriodStart": { "type": "string", "description": "Most recent period start date in YYYY-MM-DD format." },
+        "partnerUid": { "type": "string", "description": "Optional UID of the linked partner." },
+        "partnerName": { "type": "string", "description": "Optional display name of the linked partner." },
+        "activeInviteCode": { "type": "string", "description": "Optional active invite code." },
+        "sharePredictions": { "type": "boolean", "description": "Whether cycle phase and period predictions are shared." },
+        "shareSymptoms": { "type": "boolean", "description": "Whether physical symptoms and pain level are shared." },
+        "shareMoods": { "type": "boolean", "description": "Whether mood and energy level are shared." },
+        "shareNotes": { "type": "boolean", "description": "Whether partner-facing notes are shared." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": [
+        "ownerUid",
+        "ownerName",
+        "averageCycleLength",
+        "averagePeriodLength",
+        "lastPeriodStart",
+        "sharePredictions",
+        "shareSymptoms",
+        "shareMoods",
+        "shareNotes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyLog": {
+      "title": "DailyLog",
+      "description": "Owner-only complete daily period, symptom, mood, and private journal record.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "UID of the cycle owner." },
+        "dateKey": { "type": "string", "description": "ISO date string YYYY-MM-DD." },
+        "periodFlow": { "type": "string", "enum": ["NONE", "SPOTTING", "LIGHT", "MEDIUM", "HEAVY"] },
+        "symptoms": { "type": "array", "description": "List of logged symptom codes." },
+        "mood": { "type": "string", "enum": ["NONE", "CALM", "HAPPY", "SENSITIVE", "ANXIOUS", "IRRITABLE", "LOW", "ENERGETIC"] },
+        "energyLevel": { "type": "integer", "description": "Energy rating 1 to 5." },
+        "painLevel": { "type": "integer", "description": "Pain rating 0 to 5." },
+        "privateNote": { "type": "string", "description": "Strictly private reflection note visible only to owner." },
+        "partnerNote": { "type": "string", "description": "Optional note meant to be shared with partner if shareNotes is enabled." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["ownerUid", "dateKey", "periodFlow", "symptoms", "mood", "energyLevel", "painLevel", "createdAt", "updatedAt"]
+    },
+    "SharedDailyLog": {
+      "title": "SharedDailyLog",
+      "description": "Privacy-filtered daily cycle summary readable by owner and linked partner.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "UID of the cycle owner." },
+        "dateKey": { "type": "string", "description": "ISO date string YYYY-MM-DD." },
+        "allowedUids": { "type": "array", "description": "Authorized UIDs allowed to read this shared entry." },
+        "periodFlow": { "type": "string", "enum": ["NONE", "SPOTTING", "LIGHT", "MEDIUM", "HEAVY", "HIDDEN"] },
+        "symptoms": { "type": "array", "description": "Filtered list of shared symptom codes." },
+        "mood": { "type": "string", "enum": ["NONE", "CALM", "HAPPY", "SENSITIVE", "ANXIOUS", "IRRITABLE", "LOW", "ENERGETIC", "HIDDEN"] },
+        "energyLevel": { "type": "integer", "description": "Energy rating 0 to 5 (0 when hidden)." },
+        "painLevel": { "type": "integer", "description": "Pain rating 0 to 5." },
+        "partnerNote": { "type": "string", "description": "Optional partner-facing note when shareNotes is enabled." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["ownerUid", "dateKey", "allowedUids", "periodFlow", "symptoms", "mood", "energyLevel", "painLevel", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile isolated to the authenticated user."
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/PartnerInvite" },
+      "description": "Partner invite codes for secure cycle pairing."
+    },
+    "/cycles/{ownerUid}": {
+      "schema": { "$ref": "#/entities/CycleProfile" },
+      "description": "Cycle baseline, sharing preferences, and partner link."
+    },
+    "/cycles/{ownerUid}/logs/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyLog" },
+      "description": "Private full daily logs strictly isolated to the cycle owner."
+    },
+    "/cycles/{ownerUid}/shared_logs/{dateKey}": {
+      "schema": { "$ref": "#/entities/SharedDailyLog" },
+      "description": "Privacy-filtered daily logs readable by the cycle owner and linked partner."
+    }
+  }
+}

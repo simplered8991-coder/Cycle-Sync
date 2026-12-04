@@ -1,0 +1,6 @@
+{
+  "name": "CycleSync",
+  "description": "A private period and symptom tracker with secure partner sharing and shared health insights.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
